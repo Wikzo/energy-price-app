@@ -42,34 +42,6 @@ body {
   margin: 0 0 0.1rem;
 }
 
-.city-toggle {
-  display: inline-flex;
-  gap: 0.2rem;
-  background: var(--color-track);
-  border-radius: 999px;
-  padding: 0.2rem;
-  margin: 0.25rem 0 0.3rem;
-}
-
-.city-btn {
-  border: none;
-  background: transparent;
-  padding: 0.35rem 1rem;
-  min-height: 2rem;
-  border-radius: 999px;
-  font-weight: 600;
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.city-btn.active {
-  background: var(--color-highlight);
-  color: #ffffff;
-  font-weight: 800;
-  box-shadow: 0 1px 3px rgba(20, 23, 31, 0.3);
-}
-
 .today-date {
   margin: 0;
   color: var(--color-text-muted);
@@ -216,7 +188,7 @@ main {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: 4.4rem 3.4rem 1fr;
+  grid-template-columns: 4.4rem 3.4rem 1rem 1fr;
   align-items: center;
   gap: 0.4rem;
   padding: 0 0.2rem;
@@ -235,6 +207,20 @@ main {
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.row-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 50%;
+  background: var(--color-expensive);
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .bar-track {

@@ -1,13 +1,11 @@
 const TIME_ZONE = "Europe/Copenhagen";
 const API_BASE = "https://stromligning.dk/api/prices";
 
-// TEMPORARY: two cities while moving from Aarhus to Vejle.
-// When Aarhus is no longer needed, delete it from CITIES (and the toggle in index.html).
-const CITIES = {
-  aarhus: { label: "Aarhus", query: "productId=nrgi_time&supplierId=konstant_c&customerGroupId=c" },
-  vejle: { label: "Vejle", query: "productId=altid-energi&supplierId=trefor_el-net_c&customerGroupId=c" },
-};
-const DEFAULT_CITY = "aarhus";
+const PRICE_QUERY = "productId=altid-energi&supplierId=trefor_el-net_c&customerGroupId=c";
+
+// Hours priced above this (kr/kWh, total incl. tariffs/taxes) get a warning icon.
+// Over the past year ~0.8% of hours exceeded 4 kr; the 2025-26 average was ~1.5 kr.
+const HIGH_PRICE_THRESHOLD = 4.0;
 
 const dateKeyFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: TIME_ZONE,
@@ -65,6 +63,7 @@ function classifyTertiles(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const n = sorted.length;
   return values.map((v) => {
+    if (v > HIGH_PRICE_THRESHOLD) return "expensive";
     const rank = sorted.indexOf(v);
     if (rank < n / 3) return "cheap";
     if (rank < (2 * n) / 3) return "mid";
@@ -101,13 +100,13 @@ function computeStats(hours) {
   };
 }
 
-async function fetchPrices(cityKey) {
+async function fetchPrices() {
   const now = new Date();
   const fromDate = new Date(now.getTime() - 24 * 3600 * 1000);
   fromDate.setUTCMinutes(0, 0, 0);
   const from = fromDate.toISOString();
   const to = new Date(now.getTime() + 48 * 3600 * 1000).toISOString();
-  const url = `${API_BASE}?${CITIES[cityKey].query}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&aggregation=1h&aggregationMethod=mean`;
+  const url = `${API_BASE}?${PRICE_QUERY}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&aggregation=1h&aggregationMethod=mean`;
 
   const res = await fetch(url);
   if (!res.ok) {
@@ -161,6 +160,15 @@ function renderPriceList(listId, hours, colors, currentHour, cheapestWindow) {
     priceEl.className = "row-price";
     priceEl.textContent = formatPrice(price);
 
+    const warningEl = document.createElement("span");
+    if (price > HIGH_PRICE_THRESHOLD) {
+      warningEl.className = "row-warning";
+      warningEl.textContent = "!";
+      warningEl.title = "Very high price – avoid this hour if possible";
+      warningEl.setAttribute("role", "img");
+      warningEl.setAttribute("aria-label", "Very high price");
+    }
+
     const track = document.createElement("div");
     track.className = "bar-track";
     const fill = document.createElement("div");
@@ -168,7 +176,7 @@ function renderPriceList(listId, hours, colors, currentHour, cheapestWindow) {
     fill.style.width = `${(price / maxPrice) * 100}%`;
     track.appendChild(fill);
 
-    row.append(hourEl, priceEl, track);
+    row.append(hourEl, priceEl, warningEl, track);
     list.appendChild(row);
   });
 }
@@ -197,10 +205,6 @@ async function main() {
   const MAX_WINDOW = 24;
   let windowSize = 1;
   let activeTab = "today";
-  let activeCity = DEFAULT_CITY;
-
-  const headingEl = document.getElementById("page-title");
-  const cityButtons = document.querySelectorAll(".city-btn");
 
   const windowValueEl = document.getElementById("window-value");
   const decrementBtn = document.getElementById("window-decrement");
@@ -220,16 +224,6 @@ async function main() {
     tabTomorrow.classList.toggle("active", activeTab === "tomorrow");
     tabToday.setAttribute("aria-selected", String(activeTab === "today"));
     tabTomorrow.setAttribute("aria-selected", String(activeTab === "tomorrow"));
-  }
-
-  function updateCity() {
-    const label = CITIES[activeCity].label;
-    headingEl.textContent = `Elpriser — ${label} (DK1)`;
-    cityButtons.forEach((btn) => {
-      const isActive = btn.dataset.city === activeCity;
-      btn.classList.toggle("active", isActive);
-      btn.setAttribute("aria-pressed", String(isActive));
-    });
   }
 
   function updateResult(windowResult, complete, deltaHoursToStart) {
@@ -294,7 +288,7 @@ async function main() {
 
     let entries;
     try {
-      entries = await fetchPrices(activeCity);
+      entries = await fetchPrices();
     } catch (err) {
       statusEl.hidden = false;
       statusEl.classList.add("error");
@@ -344,15 +338,6 @@ async function main() {
     render();
   }
 
-  cityButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (btn.dataset.city === activeCity) return;
-      activeCity = btn.dataset.city;
-      updateCity();
-      refresh();
-    });
-  });
-
   decrementBtn.addEventListener("click", () => {
     if (windowSize > MIN_WINDOW) {
       windowSize--;
@@ -379,7 +364,6 @@ async function main() {
     refresh();
   });
 
-  updateCity();
   await refresh();
 }
 
