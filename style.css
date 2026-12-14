@@ -356,6 +356,22 @@ main {
   cursor: pointer;
 }
 
+.stepper-btn {
+  flex-shrink: 0;
+}
+
+/* Keep the one-row controls fitting on the narrowest phones */
+@media (max-width: 360px) {
+  .cheapest-window-control {
+    padding-inline: 0.4rem;
+  }
+
+  .stepper-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+}
+
 .stepper-btn:disabled {
   color: var(--color-text-muted);
   opacity: 0.5;
@@ -373,9 +389,9 @@ main {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  margin-left: 0.4rem;
-  padding-left: 0.6rem;
-  border-left: 1px solid var(--color-border);
+  margin-right: 0.4rem;
+  padding-right: 0.6rem;
+  border-right: 1px solid var(--color-border);
 }
 
 .interval-select {
