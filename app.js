@@ -7,6 +7,10 @@ const PRICE_QUERY = "productId=altid-energi&supplierId=trefor_el-net_c&customerG
 // Over the past year ~0.8% of hours exceeded 4 kr; the 2025-26 average was ~1.5 kr.
 const HIGH_PRICE_THRESHOLD = 4.0;
 
+// Fixed limits (kr/kWh) for colouring a whole day's average.
+const DAY_AVG_CHEAP_BELOW = 1.2;
+const DAY_AVG_EXPENSIVE_ABOVE = 1.8;
+
 const dateKeyFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: TIME_ZONE,
   year: "numeric",
@@ -59,26 +63,45 @@ function formatTimeUntil(deltaHours, now) {
   return `in ${hours}h ${minutes}m`;
 }
 
-function classifyTertiles(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const n = sorted.length;
-  return values.map((v) => {
-    if (v > HIGH_PRICE_THRESHOLD) return "expensive";
-    const rank = sorted.indexOf(v);
-    if (rank < n / 3) return "cheap";
-    if (rank < (2 * n) / 3) return "mid";
-    return "expensive";
-  });
+function classifyDayAverage(avg) {
+  if (avg < DAY_AVG_CHEAP_BELOW) return "cheap";
+  if (avg > DAY_AVG_EXPENSIVE_ABOVE) return "expensive";
+  return "mid";
 }
 
-function findCheapestWindow(hourlyPrices, windowSize, minStart = 0) {
-  if (!hourlyPrices || hourlyPrices.length < windowSize) return null;
+// Ranks any price against a day's hours, the same way the bars are coloured.
+function classifyAgainst(value, dayPrices) {
+  if (value > HIGH_PRICE_THRESHOLD) return "expensive";
+  const rank = dayPrices.filter((v) => v < value).length;
+  if (rank < dayPrices.length / 3) return "cheap";
+  if (rank < (2 * dayPrices.length) / 3) return "mid";
+  return "expensive";
+}
+
+function classifyTertiles(values) {
+  return values.map((v) => classifyAgainst(v, values));
+}
+
+// Hour ranges to search, as [start, end) indexes into a timeline where 0 is
+// today 00:00 and 24 is tomorrow 00:00. "to" <= "from" means the interval
+// crosses midnight; for today that includes the tail of last night's interval.
+function intervalRanges(from, to, dayOffset) {
+  if (to > from) return [[dayOffset + from, dayOffset + to]];
+  const tonight = [dayOffset + from, dayOffset + 24 + to];
+  return dayOffset === 0 ? [[0, to], tonight] : [tonight];
+}
+
+// Cheapest run of windowSize hours lying entirely within one of the ranges.
+function findCheapestWindow(prices, windowSize, ranges, minStart = 0) {
   let best = null;
-  for (let start = minStart; start + windowSize <= hourlyPrices.length; start++) {
-    const slice = hourlyPrices.slice(start, start + windowSize);
-    const avg = slice.reduce((sum, v) => sum + v, 0) / windowSize;
-    if (!best || avg < best.avg) {
-      best = { start, end: start + windowSize, avg };
+  for (const [rangeStart, rangeEnd] of ranges) {
+    const lastEnd = Math.min(rangeEnd, prices.length);
+    for (let start = Math.max(rangeStart, minStart); start + windowSize <= lastEnd; start++) {
+      const slice = prices.slice(start, start + windowSize);
+      const avg = slice.reduce((sum, v) => sum + v, 0) / windowSize;
+      if (!best || avg < best.avg) {
+        best = { start, end: start + windowSize, avg };
+      }
     }
   }
   return best;
@@ -136,25 +159,32 @@ function renderStats(prefix, stats) {
   document.getElementById(`${prefix}-min-hour`).textContent = `kl. ${pad(stats.min.hour)}`;
   document.getElementById(`${prefix}-max-value`).textContent = formatPrice(stats.max.price);
   document.getElementById(`${prefix}-max-hour`).textContent = `kl. ${pad(stats.max.hour)}`;
-  document.getElementById(`${prefix}-avg-value`).textContent = formatPrice(stats.avg);
+  const avgEl = document.getElementById(`${prefix}-avg-value`);
+  avgEl.textContent = formatPrice(stats.avg);
+  avgEl.parentElement.className = `stat level-${classifyDayAverage(stats.avg)}`;
 }
 
-function renderPriceList(listId, hours, colors, currentHour, cheapestWindow) {
+// rows: [{ index, price, color }], with index on the today-00:00 timeline.
+function renderPriceList(listId, rows, currentHour, cheapestWindow, ranges) {
   const list = document.getElementById(listId);
   list.innerHTML = "";
-  const maxPrice = Math.max(...hours);
+  const maxPrice = Math.max(...rows.map((r) => r.price));
 
-  hours.forEach((price, i) => {
+  rows.forEach(({ index, price, color }, position) => {
     const row = document.createElement("div");
     row.className = "price-row";
-    if (currentHour !== null && i === currentHour) row.classList.add("current-hour");
-    if (cheapestWindow && i >= cheapestWindow.start && i < cheapestWindow.end) {
+    if (index === currentHour) row.classList.add("current-hour");
+    if (cheapestWindow && index >= cheapestWindow.start && index < cheapestWindow.end) {
       row.classList.add("cheapest-window");
     }
+    if (ranges && !ranges.some(([start, end]) => index >= start && index < end)) {
+      row.classList.add("outside-interval");
+    }
+    if (index === 24 && position > 0) row.classList.add("next-day-start");
 
     const hourEl = document.createElement("span");
     hourEl.className = "row-hour";
-    hourEl.textContent = formatHourRange(i, i + 1);
+    hourEl.textContent = formatHourRange(index % 24, (index + 1) % 24);
 
     const priceEl = document.createElement("span");
     priceEl.className = "row-price";
@@ -172,7 +202,7 @@ function renderPriceList(listId, hours, colors, currentHour, cheapestWindow) {
     const track = document.createElement("div");
     track.className = "bar-track";
     const fill = document.createElement("div");
-    fill.className = `bar-fill ${colors[i]}`;
+    fill.className = `bar-fill ${color}`;
     fill.style.width = `${(price / maxPrice) * 100}%`;
     track.appendChild(fill);
 
@@ -181,12 +211,9 @@ function renderPriceList(listId, hours, colors, currentHour, cheapestWindow) {
   });
 }
 
-function renderDay({ hours, listId, statsPrefix, currentHour, cheapestWindow }) {
+function toRows(hours, dayOffset) {
   const colors = classifyTertiles(hours);
-  const stats = computeStats(hours);
-
-  renderStats(statsPrefix, stats);
-  renderPriceList(listId, hours, colors, currentHour, cheapestWindow);
+  return hours.map((price, i) => ({ index: dayOffset + i, price, color: colors[i] }));
 }
 
 async function main() {
@@ -205,10 +232,22 @@ async function main() {
   const MAX_WINDOW = 24;
   let windowSize = 1;
   let activeTab = "today";
+  // Hours of the day to search within; reset on reload.
+  let intervalFrom = 0;
+  let intervalTo = 24;
 
   const windowValueEl = document.getElementById("window-value");
   const decrementBtn = document.getElementById("window-decrement");
   const incrementBtn = document.getElementById("window-increment");
+
+  const fromSelect = document.getElementById("interval-from");
+  const toSelect = document.getElementById("interval-to");
+  for (let h = 0; h < 24; h++) {
+    fromSelect.add(new Option(`${pad(h)}:00`, h));
+    toSelect.add(new Option(`${pad(h + 1)}:00`, h + 1));
+  }
+  fromSelect.value = intervalFrom;
+  toSelect.value = intervalTo;
 
   let now, todayHours, tomorrowHours, currentHour, todayComplete, tomorrowComplete;
 
@@ -226,23 +265,54 @@ async function main() {
     tabTomorrow.setAttribute("aria-selected", String(activeTab === "tomorrow"));
   }
 
-  function updateResult(windowResult, complete, deltaHoursToStart) {
+  function isFullDay() {
+    return intervalFrom === 0 && intervalTo === 24;
+  }
+
+  function updateResult(windowResult, complete, dataEnd) {
     if (!complete) {
       resultEl.textContent = "";
-    } else if (windowResult) {
-      const timeUntil = formatTimeUntil(deltaHoursToStart, now);
-      resultEl.textContent = "Cheapest ";
-      const windowSizeEl = document.createElement("strong");
-      windowSizeEl.textContent = `${windowSize}h`;
-      resultEl.appendChild(windowSizeEl);
-      resultEl.append(` in a row: ${formatHourRange(windowResult.start, windowResult.end)} (avg ${windowResult.avg.toFixed(2)} kr/kWh) `);
-      const timeUntilEl = document.createElement("strong");
-      timeUntilEl.className = "time-until";
-      timeUntilEl.textContent = timeUntil;
-      resultEl.appendChild(timeUntilEl);
-    } else {
-      resultEl.textContent = `Not enough hours left today for a ${windowSize}h window.`;
+      return;
     }
+
+    // An overnight interval runs past the published prices until the next day's arrive.
+    const lastRangeEnd = (activeTab === "today" ? 24 : 48) + intervalTo;
+    const truncated = intervalTo <= intervalFrom && lastRangeEnd > dataEnd;
+    const truncatedNote = truncated ? " Prices after midnight aren't published yet." : "";
+
+    if (!windowResult) {
+      if (isFullDay()) {
+        resultEl.textContent = `Not enough hours left today for a ${windowSize}h window.`;
+      } else {
+        const interval = formatHourRange(intervalFrom, intervalTo);
+        resultEl.textContent = `No ${windowSize}h window fits in ${interval} ${activeTab}.${truncatedNote}`;
+      }
+      return;
+    }
+
+    const { start, end, avg } = windowResult;
+    const startsTomorrow = activeTab === "today" && start >= 24;
+    const crossesMidnight = start < 24 && end > 24;
+    const range = formatHourRange(start % 24, end % 24);
+
+    resultEl.textContent = "Cheapest ";
+    const windowSizeEl = document.createElement("strong");
+    windowSizeEl.textContent = `${windowSize}h`;
+    resultEl.appendChild(windowSizeEl);
+    resultEl.append(
+      ` in a row: ${startsTomorrow ? "tomorrow " : ""}${range}${crossesMidnight ? " (into tomorrow)" : ""} (`
+    );
+    const avgEl = document.createElement("strong");
+    // Ranked against the hours of the day the window starts on.
+    const startDayPrices = activeTab === "tomorrow" || start >= 24 ? tomorrowHours : todayHours;
+    avgEl.className = `level-${classifyAgainst(avg, startDayPrices)}`;
+    avgEl.textContent = `avg ${avg.toFixed(2)} kr/kWh`;
+    resultEl.append(avgEl, ") ");
+    const timeUntilEl = document.createElement("strong");
+    timeUntilEl.className = "time-until";
+    timeUntilEl.textContent = formatTimeUntil(start - currentHour, now);
+    resultEl.appendChild(timeUntilEl);
+    resultEl.append(truncatedNote);
   }
 
   function render() {
@@ -251,35 +321,38 @@ async function main() {
     updateStepperButtons();
     updateTabs();
 
-    let todayWindow = null;
+    const overnight = intervalTo <= intervalFrom;
+    const tomorrowRows = tomorrowComplete ? toRows(tomorrowHours, 24) : [];
+    // Timeline: today followed by tomorrow (when published).
+    const prices = todayComplete ? todayHours.concat(tomorrowComplete ? tomorrowHours : []) : [];
+
     if (todayComplete) {
-      todayWindow = findCheapestWindow(todayHours, windowSize, currentHour);
-      renderDay({
-        hours: todayHours,
-        listId: "today-list",
-        statsPrefix: "today",
-        currentHour,
-        cheapestWindow: activeTab === "today" ? todayWindow : null,
-      });
+      const ranges = intervalRanges(intervalFrom, intervalTo, 0);
+      const todayWindow = findCheapestWindow(prices, windowSize, ranges, currentHour);
+      let rows = toRows(todayHours, 0);
+      if (overnight) {
+        // Keep 24 rows, swapping past hours for tomorrow's so the window stays visible.
+        const all = rows.concat(tomorrowRows);
+        const wanted = Math.max(Math.min(currentHour, intervalTo), todayWindow ? todayWindow.end - 24 : 0);
+        const first = Math.min(wanted, all.length - 24);
+        rows = all.slice(first, first + 24);
+      }
+      renderStats("today", computeStats(todayHours));
+      renderPriceList("today-list", rows, currentHour, todayWindow, isFullDay() ? null : ranges);
+      if (activeTab === "today") updateResult(todayWindow, true, prices.length);
     }
 
-    let tomorrowWindow = null;
     if (tomorrowComplete) {
-      tomorrowWindow = findCheapestWindow(tomorrowHours, windowSize, 0);
-      renderDay({
-        hours: tomorrowHours,
-        listId: "tomorrow-list",
-        statsPrefix: "tomorrow",
-        currentHour: null,
-        cheapestWindow: activeTab === "tomorrow" ? tomorrowWindow : null,
-      });
+      const ranges = intervalRanges(intervalFrom, intervalTo, 24);
+      // Tomorrow's prices are only searched alongside a complete today (same timeline).
+      const timeline = todayComplete ? prices : new Array(24).fill(0).concat(tomorrowHours);
+      const tomorrowWindow = findCheapestWindow(timeline, windowSize, ranges);
+      renderStats("tomorrow", computeStats(tomorrowHours));
+      renderPriceList("tomorrow-list", tomorrowRows, null, tomorrowWindow, isFullDay() ? null : ranges);
+      if (activeTab === "tomorrow") updateResult(tomorrowWindow, true, timeline.length);
     }
 
-    if (activeTab === "today") {
-      updateResult(todayWindow, todayComplete, todayWindow ? todayWindow.start - currentHour : 0);
-    } else {
-      updateResult(tomorrowWindow, tomorrowComplete, tomorrowWindow ? 24 - currentHour + tomorrowWindow.start : 0);
-    }
+    if (activeTab === "today" && !todayComplete) updateResult(null, false);
   }
 
   async function loadData() {
@@ -350,6 +423,16 @@ async function main() {
       windowSize++;
       render();
     }
+  });
+
+  fromSelect.addEventListener("change", () => {
+    intervalFrom = Number(fromSelect.value);
+    render();
+  });
+
+  toSelect.addEventListener("change", () => {
+    intervalTo = Number(toSelect.value);
+    render();
   });
 
   tabToday.addEventListener("click", () => {
