@@ -16,6 +16,7 @@ const RETRY_AFTER_FAILURE_MS = 2 * 60000;
 // Fixed limits (kr/kWh) for colouring a whole day's average.
 const DAY_AVG_CHEAP_BELOW = 1.2;
 const DAY_AVG_EXPENSIVE_ABOVE = 1.8;
+const LEVEL_NAMES = { cheap: "Cheap", mid: "Medium", expensive: "Expensive" };
 
 const dateKeyFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: TIME_ZONE,
@@ -202,7 +203,9 @@ function renderStats(prefix, stats) {
   document.getElementById(`${prefix}-max-hour`).textContent = `kl. ${pad(stats.max.hour)}`;
   const avgEl = document.getElementById(`${prefix}-avg-value`);
   avgEl.textContent = formatPrice(stats.avg);
-  avgEl.parentElement.className = `stat level-${classifyDayAverage(stats.avg)}`;
+  const level = classifyDayAverage(stats.avg);
+  avgEl.parentElement.className = `stat level-${level}`;
+  document.getElementById(`${prefix}-avg-level`).textContent = LEVEL_NAMES[level];
 }
 
 // rows: [{ index, price, color }], with index on the today-00:00 timeline.

@@ -173,10 +173,6 @@ main {
   color: var(--color-expensive);
 }
 
-.trend-flat {
-  color: var(--color-text-muted);
-}
-
 .price-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -285,17 +281,20 @@ main {
 }
 
 .level-cheap,
-.level-cheap .stat-label {
+.level-cheap .stat-label,
+.level-cheap .stat-sub {
   color: #15803d;
 }
 
 .level-mid,
-.level-mid .stat-label {
+.level-mid .stat-label,
+.level-mid .stat-sub {
   color: #a16207;
 }
 
 .level-expensive,
-.level-expensive .stat-label {
+.level-expensive .stat-label,
+.level-expensive .stat-sub {
   color: #c62828;
 }
 
