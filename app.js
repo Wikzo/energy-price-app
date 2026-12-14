@@ -89,13 +89,23 @@ function classifyTertiles(values) {
   return values.map((v) => classifyAgainst(v, values));
 }
 
-// Hour ranges to search, as [start, end) indexes into a timeline where 0 is
-// today 00:00 and 24 is tomorrow 00:00. "to" <= "from" means the interval
-// crosses midnight; for today that includes the tail of last night's interval.
-function intervalRanges(from, to, dayOffset) {
-  if (to > from) return [[dayOffset + from, dayOffset + to]];
-  const tonight = [dayOffset + from, dayOffset + 24 + to];
-  return dayOffset === 0 ? [[0, to], tonight] : [tonight];
+// Position in a day where the given clock hour begins. Differs from the hour
+// itself on the 23- and 25-hour days when the clocks change.
+function hourPosition(day, hour) {
+  return day.filter((slot) => slot.hour < hour).length;
+}
+
+// Hour ranges to search, as [start, end) indexes into a timeline of today's
+// hours followed by tomorrow's. "to" <= "from" means the interval crosses
+// midnight; for today that includes the tail of last night's interval.
+function intervalRanges(from, to, today, tomorrow, isToday) {
+  const day = isToday ? today : tomorrow;
+  const offset = isToday ? 0 : today.length;
+  if (to > from) return [[offset + hourPosition(day, from), offset + hourPosition(day, to)]];
+  // The day after tomorrow has no prices, so its hours only need to be past the end.
+  const nextEnd = isToday ? hourPosition(tomorrow, to) : to;
+  const tonight = [offset + hourPosition(day, from), offset + day.length + nextEnd];
+  return isToday ? [[0, hourPosition(today, to)], tonight] : [tonight];
 }
 
 // Cheapest run of windowSize hours lying entirely within one of the ranges.
@@ -146,19 +156,29 @@ async function fetchPrices() {
   return data.prices || [];
 }
 
-function buildHourlyArray(entries, dateKey) {
-  const hours = new Array(24).fill(null);
-  for (const entry of entries) {
-    const d = new Date(entry.date);
-    if (localDateKey(d) !== dateKey) continue;
-    const h = localHour(d);
-    hours[h] = entry.price.total;
-  }
-  return hours;
+// The date after a "YYYY-MM-DD" key.
+function nextDateKey(dateKey) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
 }
 
-function isComplete(hours) {
-  return hours.every((v) => v !== null);
+// One slot per real hour of the local day, with a null price where none is known.
+function buildDay(entries, dateKey) {
+  const prices = new Map(entries.map((e) => [new Date(e.date).getTime(), e.price.total]));
+  const utcMidnight = Date.parse(`${dateKey}T00:00:00Z`);
+  const day = [];
+  // Local midnight is a few hours off UTC midnight, so scan wider than the day.
+  for (let h = -3; h < 27; h++) {
+    const time = utcMidnight + h * 3600000;
+    const date = new Date(time);
+    if (localDateKey(date) !== dateKey) continue;
+    day.push({ time, hour: localHour(date), price: prices.get(time) ?? null });
+  }
+  return day;
+}
+
+function isComplete(day) {
+  return day.every((slot) => slot.price !== null);
 }
 
 let priceCache = null; // { entries, fetchedAt }
@@ -169,8 +189,8 @@ function isCacheStale(now) {
   if (!priceCache) return true;
   const { entries, fetchedAt } = priceCache;
   if (localDateKey(now) !== localDateKey(new Date(fetchedAt))) return true;
-  const tomorrow = new Date(now.getTime() + 24 * 3600 * 1000);
-  const complete = [now, tomorrow].every((d) => isComplete(buildHourlyArray(entries, localDateKey(d))));
+  const todayKey = localDateKey(now);
+  const complete = [todayKey, nextDateKey(todayKey)].every((key) => isComplete(buildDay(entries, key)));
   return now - fetchedAt >= (complete ? CACHE_MAX_AGE_MS : INCOMPLETE_MAX_AGE_MS);
 }
 
@@ -196,11 +216,12 @@ async function getPrices() {
   return { entries: priceCache?.entries, error: lastFailure?.error };
 }
 
-function renderStats(prefix, stats) {
+function renderStats(prefix, day) {
+  const stats = computeStats(day.map((slot) => slot.price));
   document.getElementById(`${prefix}-min-value`).textContent = formatPrice(stats.min.price);
-  document.getElementById(`${prefix}-min-hour`).textContent = `kl. ${pad(stats.min.hour)}`;
+  document.getElementById(`${prefix}-min-hour`).textContent = `kl. ${pad(day[stats.min.hour].hour)}`;
   document.getElementById(`${prefix}-max-value`).textContent = formatPrice(stats.max.price);
-  document.getElementById(`${prefix}-max-hour`).textContent = `kl. ${pad(stats.max.hour)}`;
+  document.getElementById(`${prefix}-max-hour`).textContent = `kl. ${pad(day[stats.max.hour].hour)}`;
   const avgEl = document.getElementById(`${prefix}-avg-value`);
   avgEl.textContent = formatPrice(stats.avg);
   const level = classifyDayAverage(stats.avg);
@@ -208,27 +229,27 @@ function renderStats(prefix, stats) {
   document.getElementById(`${prefix}-avg-level`).textContent = LEVEL_NAMES[level];
 }
 
-// rows: [{ index, price, color }], with index on the today-00:00 timeline.
-function renderPriceList(listId, rows, currentHour, cheapestWindow, ranges) {
+// rows: [{ index, hour, price, color }], with index on the timeline that starts today.
+function renderPriceList(listId, rows, currentIndex, cheapestWindow, ranges, tomorrowStart) {
   const list = document.getElementById(listId);
   list.innerHTML = "";
   const maxPrice = Math.max(...rows.map((r) => r.price));
 
-  rows.forEach(({ index, price, color }, position) => {
+  rows.forEach(({ index, hour, price, color }, position) => {
     const row = document.createElement("div");
     row.className = "price-row";
-    if (index === currentHour) row.classList.add("current-hour");
+    if (index === currentIndex) row.classList.add("current-hour");
     if (cheapestWindow && index >= cheapestWindow.start && index < cheapestWindow.end) {
       row.classList.add("cheapest-window");
     }
     if (ranges && !ranges.some(([start, end]) => index >= start && index < end)) {
       row.classList.add("outside-interval");
     }
-    if (index === 24 && position > 0) row.classList.add("next-day-start");
+    if (index === tomorrowStart && position > 0) row.classList.add("next-day-start");
 
     const hourEl = document.createElement("span");
     hourEl.className = "row-hour";
-    hourEl.textContent = formatHourRange(index % 24, (index + 1) % 24);
+    hourEl.textContent = formatHourRange(hour, (hour + 1) % 24);
 
     const priceEl = document.createElement("span");
     priceEl.className = "row-price";
@@ -255,9 +276,9 @@ function renderPriceList(listId, rows, currentHour, cheapestWindow, ranges) {
   });
 }
 
-function toRows(hours, dayOffset) {
-  const colors = classifyTertiles(hours);
-  return hours.map((price, i) => ({ index: dayOffset + i, price, color: colors[i] }));
+function toRows(day, offset) {
+  const colors = classifyTertiles(day.map((slot) => slot.price));
+  return day.map(({ hour, price }, i) => ({ index: offset + i, hour, price, color: colors[i] }));
 }
 
 async function main() {
@@ -271,6 +292,7 @@ async function main() {
   const todayCheapBadge = document.getElementById("today-cheap-badge");
   const tomorrowCheapBadge = document.getElementById("tomorrow-cheap-badge");
   const resultEl = document.getElementById("cheapest-result");
+  const tomorrowNote = document.getElementById("tomorrow-note");
 
   const MIN_WINDOW = 1;
   const MAX_WINDOW = 24;
@@ -293,7 +315,7 @@ async function main() {
   fromSelect.value = intervalFrom;
   toSelect.value = intervalTo;
 
-  let now, todayHours, tomorrowHours, currentHour, todayComplete, tomorrowComplete;
+  let now, today, tomorrow, currentIndex, todayComplete, tomorrowComplete;
 
   function updateStepperButtons() {
     decrementBtn.disabled = windowSize <= MIN_WINDOW;
@@ -313,15 +335,15 @@ async function main() {
     return intervalFrom === 0 && intervalTo === 24;
   }
 
-  function updateResult(windowResult, complete, dataEnd) {
+  function updateResult(windowResult, complete) {
     if (!complete) {
       resultEl.textContent = "";
       return;
     }
 
     // An overnight interval runs past the published prices until the next day's arrive.
-    const lastRangeEnd = (activeTab === "today" ? 24 : 48) + intervalTo;
-    const truncated = intervalTo <= intervalFrom && lastRangeEnd > dataEnd;
+    const overnight = intervalTo <= intervalFrom;
+    const truncated = overnight && (activeTab === "tomorrow" || !tomorrowComplete);
     const truncatedNote = truncated ? " Prices after midnight aren't published yet." : "";
 
     if (!windowResult) {
@@ -335,9 +357,10 @@ async function main() {
     }
 
     const { start, end, avg } = windowResult;
-    const startsTomorrow = activeTab === "today" && start >= 24;
-    const crossesMidnight = start < 24 && end > 24;
-    const range = formatHourRange(start % 24, end % 24);
+    const timeline = today.concat(tomorrow);
+    const startsTomorrow = activeTab === "today" && start >= today.length;
+    const crossesMidnight = start < today.length && end > today.length;
+    const range = formatHourRange(timeline[start].hour, (timeline[end - 1].hour + 1) % 24);
 
     resultEl.textContent = "Cheapest ";
     const windowSizeEl = document.createElement("strong");
@@ -348,13 +371,13 @@ async function main() {
     );
     const avgEl = document.createElement("strong");
     // Ranked against the hours of the day the window starts on.
-    const startDayPrices = activeTab === "tomorrow" || start >= 24 ? tomorrowHours : todayHours;
-    avgEl.className = `level-${classifyAgainst(avg, startDayPrices)}`;
+    const startDay = start >= today.length ? tomorrow : today;
+    avgEl.className = `level-${classifyAgainst(avg, startDay.map((slot) => slot.price))}`;
     avgEl.textContent = `avg ${avg.toFixed(2)} kr/kWh`;
     resultEl.append(avgEl, ") ");
     const timeUntilEl = document.createElement("strong");
     timeUntilEl.className = "time-until";
-    timeUntilEl.textContent = formatTimeUntil(start - currentHour, now);
+    timeUntilEl.textContent = formatTimeUntil(start - currentIndex, now);
     resultEl.appendChild(timeUntilEl);
     resultEl.append(truncatedNote);
   }
@@ -366,34 +389,35 @@ async function main() {
     updateTabs();
 
     const overnight = intervalTo <= intervalFrom;
-    const tomorrowRows = tomorrowComplete ? toRows(tomorrowHours, 24) : [];
-    // Timeline: today followed by tomorrow (when published).
-    const prices = todayComplete ? todayHours.concat(tomorrowComplete ? tomorrowHours : []) : [];
+    const tomorrowRows = tomorrowComplete ? toRows(tomorrow, today.length) : [];
+    // Timeline: today followed by tomorrow. Unpublished hours are never searched.
+    const prices = today.concat(tomorrowComplete ? tomorrow : []).map((slot) => slot.price);
 
     if (todayComplete) {
-      const ranges = intervalRanges(intervalFrom, intervalTo, 0);
-      const todayWindow = findCheapestWindow(prices, windowSize, ranges, currentHour);
-      let rows = toRows(todayHours, 0);
+      const ranges = intervalRanges(intervalFrom, intervalTo, today, tomorrow, true);
+      const todayWindow = findCheapestWindow(prices, windowSize, ranges, currentIndex);
+      let rows = toRows(today, 0);
       if (overnight) {
-        // Keep 24 rows, swapping past hours for tomorrow's so the window stays visible.
+        // Keep one day of rows, swapping past hours for tomorrow's so the window stays visible.
         const all = rows.concat(tomorrowRows);
-        const wanted = Math.max(Math.min(currentHour, intervalTo), todayWindow ? todayWindow.end - 24 : 0);
-        const first = Math.min(wanted, all.length - 24);
-        rows = all.slice(first, first + 24);
+        const wanted = Math.max(
+          Math.min(currentIndex, hourPosition(today, intervalTo)),
+          todayWindow ? todayWindow.end - today.length : 0
+        );
+        const first = Math.min(wanted, all.length - today.length);
+        rows = all.slice(first, first + today.length);
       }
-      renderStats("today", computeStats(todayHours));
-      renderPriceList("today-list", rows, currentHour, todayWindow, isFullDay() ? null : ranges);
-      if (activeTab === "today") updateResult(todayWindow, true, prices.length);
+      renderStats("today", today);
+      renderPriceList("today-list", rows, currentIndex, todayWindow, isFullDay() ? null : ranges, today.length);
+      if (activeTab === "today") updateResult(todayWindow, true);
     }
 
     if (tomorrowComplete) {
-      const ranges = intervalRanges(intervalFrom, intervalTo, 24);
-      // Tomorrow's prices are only searched alongside a complete today (same timeline).
-      const timeline = todayComplete ? prices : new Array(24).fill(0).concat(tomorrowHours);
-      const tomorrowWindow = findCheapestWindow(timeline, windowSize, ranges);
-      renderStats("tomorrow", computeStats(tomorrowHours));
-      renderPriceList("tomorrow-list", tomorrowRows, null, tomorrowWindow, isFullDay() ? null : ranges);
-      if (activeTab === "tomorrow") updateResult(tomorrowWindow, true, timeline.length);
+      const ranges = intervalRanges(intervalFrom, intervalTo, today, tomorrow, false);
+      const tomorrowWindow = findCheapestWindow(prices, windowSize, ranges);
+      renderStats("tomorrow", tomorrow);
+      renderPriceList("tomorrow-list", tomorrowRows, null, tomorrowWindow, isFullDay() ? null : ranges, today.length);
+      if (activeTab === "tomorrow") updateResult(tomorrowWindow, true);
     }
 
     if (activeTab === "today" && !todayComplete) updateResult(null, false);
@@ -414,14 +438,13 @@ async function main() {
     now = new Date();
     currentDateEl.textContent = headerDateFormatter.format(now);
     const todayKey = localDateKey(now);
-    const tomorrowKey = localDateKey(new Date(now.getTime() + 24 * 3600 * 1000));
 
-    todayHours = buildHourlyArray(entries, todayKey);
-    tomorrowHours = buildHourlyArray(entries, tomorrowKey);
-    currentHour = localHour(now);
+    today = buildDay(entries, todayKey);
+    tomorrow = buildDay(entries, nextDateKey(todayKey));
+    currentIndex = today.filter((slot) => slot.time + 3600000 <= now.getTime()).length;
 
-    todayComplete = isComplete(todayHours);
-    tomorrowComplete = isComplete(tomorrowHours);
+    todayComplete = isComplete(today);
+    tomorrowComplete = isComplete(tomorrow);
 
     if (!todayComplete) {
       statusEl.hidden = false;
@@ -433,12 +456,15 @@ async function main() {
       activeTab = "today";
     }
     tabTomorrow.disabled = !tomorrowComplete;
+    tomorrowNote.hidden = tomorrowComplete;
+    // Day-ahead prices are normally published in the early afternoon.
+    tomorrowNote.textContent = localHour(now) < 13 ? "from ~13:00" : "not out yet";
 
     todayCheapBadge.hidden = true;
     tomorrowCheapBadge.hidden = true;
     if (todayComplete && tomorrowComplete) {
-      const todayFutureMin = Math.min(...todayHours.slice(currentHour));
-      const tomorrowMin = Math.min(...tomorrowHours);
+      const todayFutureMin = Math.min(...today.slice(currentIndex).map((slot) => slot.price));
+      const tomorrowMin = Math.min(...tomorrow.map((slot) => slot.price));
       todayCheapBadge.hidden = !(todayFutureMin < tomorrowMin);
       tomorrowCheapBadge.hidden = !(tomorrowMin < todayFutureMin);
     }
@@ -487,6 +513,11 @@ async function main() {
     activeTab = "tomorrow";
     render();
     refresh();
+  });
+
+  // Coming back to an open page: move the current hour and countdown along.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refresh();
   });
 
   await refresh();
