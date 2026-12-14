@@ -7,6 +7,12 @@ const PRICE_QUERY = "productId=altid-energi&supplierId=trefor_el-net_c&customerG
 // Over the past year ~0.8% of hours exceeded 4 kr; the 2025-26 average was ~1.5 kr.
 const HIGH_PRICE_THRESHOLD = 4.0;
 
+// The API allows 15 requests per 15 minutes per IP, so fetched prices are reused.
+const CACHE_MAX_AGE_MS = 60 * 60000;
+// Shorter while today or tomorrow is missing, e.g. before tomorrow is published.
+const INCOMPLETE_MAX_AGE_MS = 10 * 60000;
+const RETRY_AFTER_FAILURE_MS = 2 * 60000;
+
 // Fixed limits (kr/kWh) for colouring a whole day's average.
 const DAY_AVG_CHEAP_BELOW = 1.2;
 const DAY_AVG_EXPENSIVE_ABOVE = 1.8;
@@ -152,6 +158,41 @@ function buildHourlyArray(entries, dateKey) {
 
 function isComplete(hours) {
   return hours.every((v) => v !== null);
+}
+
+let priceCache = null; // { entries, fetchedAt }
+let lastFailure = null; // { error, failedAt }
+let pendingFetch = null;
+
+function isCacheStale(now) {
+  if (!priceCache) return true;
+  const { entries, fetchedAt } = priceCache;
+  if (localDateKey(now) !== localDateKey(new Date(fetchedAt))) return true;
+  const tomorrow = new Date(now.getTime() + 24 * 3600 * 1000);
+  const complete = [now, tomorrow].every((d) => isComplete(buildHourlyArray(entries, localDateKey(d))));
+  return now - fetchedAt >= (complete ? CACHE_MAX_AGE_MS : INCOMPLETE_MAX_AGE_MS);
+}
+
+// Returns the newest prices available, plus the error if they couldn't be updated.
+async function getPrices() {
+  const now = new Date();
+  const backingOff = lastFailure && now - lastFailure.failedAt < RETRY_AFTER_FAILURE_MS;
+  if (isCacheStale(now) && !backingOff) {
+    // Quick successive tab clicks share one request.
+    pendingFetch ??= fetchPrices()
+      .then((entries) => {
+        priceCache = { entries, fetchedAt: Date.now() };
+        lastFailure = null;
+      })
+      .catch((error) => {
+        lastFailure = { error, failedAt: Date.now() };
+      })
+      .finally(() => {
+        pendingFetch = null;
+      });
+  }
+  await pendingFetch;
+  return { entries: priceCache?.entries, error: lastFailure?.error };
 }
 
 function renderStats(prefix, stats) {
@@ -356,18 +397,16 @@ async function main() {
   }
 
   async function loadData() {
-    statusEl.hidden = true;
-    statusEl.classList.remove("error");
+    const { entries, error } = await getPrices();
 
-    let entries;
-    try {
-      entries = await fetchPrices();
-    } catch (err) {
-      statusEl.hidden = false;
-      statusEl.classList.add("error");
-      statusEl.textContent = `Couldn't load prices: ${err.message}`;
-      throw err;
+    statusEl.hidden = !error;
+    statusEl.classList.toggle("error", Boolean(error));
+    if (error) {
+      statusEl.textContent = entries
+        ? `Couldn't update prices: ${error.message}. Showing the last fetched ones.`
+        : `Couldn't load prices: ${error.message}`;
     }
+    if (!entries) throw error;
 
     now = new Date();
     currentDateEl.textContent = headerDateFormatter.format(now);
