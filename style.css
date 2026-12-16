@@ -17,16 +17,12 @@
 }
 
 html, body {
-  height: 100%;
+  height: 100dvh;
   overflow: hidden;
   margin: 0;
 }
 
 body {
-  /* Pinned to the screen edges: 100dvh can fall short of them on Android. */
-  position: fixed;
-  inset: 0;
-  height: auto;
   display: flex;
   flex-direction: column;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -311,7 +307,7 @@ main {
   max-width: 640px;
   width: 100%;
   margin: 0 auto;
-  padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
+  padding: 0.4rem 1rem;
 }
 
 .level-cheap,
