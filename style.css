@@ -89,6 +89,29 @@ body {
   cursor: not-allowed;
 }
 
+.tab-diff {
+  margin-left: 0.35rem;
+  font-size: 0.72rem;
+}
+
+.stat-diff {
+  white-space: nowrap;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.diff-down {
+  color: #15803d;
+}
+
+.diff-up {
+  color: #c62828;
+}
+
+.diff-same {
+  color: var(--color-text-muted);
+}
+
 .cheap-badge {
   display: inline-block;
   width: 6px;
@@ -141,7 +164,8 @@ main {
 }
 
 .stat {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -304,15 +328,34 @@ main {
   color: #c62828;
 }
 
-.cheapest-result {
+.result-box {
   text-align: center;
-  font-size: 0.72rem;
+  /* Scales with the screen height, so short phones keep room for the hour rows. */
+  font-size: clamp(0.76rem, 1.9dvh, 0.9rem);
   margin: 0 0 0.35rem;
   padding: 0.35rem;
-  background: rgba(59, 130, 246, 0.08);
-  border-radius: 8px;
-  color: var(--color-accent);
+  background: rgba(59, 130, 246, 0.14);
+  border: 1.5px solid var(--color-accent);
+  border-radius: 10px;
+  color: #1d4ed8;
+}
+
+/* No result, e.g. while loading or after a failed load: no empty box. */
+.result-box:has(.cheapest-result:empty) {
+  display: none;
+}
+
+.cheapest-result {
+  margin: 0;
   min-height: 1.6em;
+}
+
+.window-compare {
+  margin: 0.2rem 0 0;
+}
+
+.window-compare[hidden] {
+  display: none;
 }
 
 .time-until {
@@ -405,6 +448,50 @@ main {
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
+}
+
+.interval-reset {
+  flex-shrink: 0;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--color-bg);
+  color: var(--color-accent);
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.interval-reset[hidden] {
+  display: none;
+}
+
+@media (max-width: 360px) {
+  .cheapest-window-control {
+    gap: 0.25rem;
+  }
+
+  .stepper-btn {
+    width: 1.8rem;
+    height: 1.8rem;
+  }
+
+  .interval-control {
+    gap: 0.15rem;
+    margin-right: 0;
+    padding-right: 0.3rem;
+  }
+
+  .interval-select {
+    padding-inline: 0;
+  }
+
+  .interval-reset {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
 }
 
 .attribution {

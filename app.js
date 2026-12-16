@@ -229,6 +229,28 @@ function renderStats(prefix, day) {
   document.getElementById(`${prefix}-avg-level`).textContent = LEVEL_NAMES[level];
 }
 
+// How much cheaper or dearer tomorrow's price is than today's.
+function comparePrices(todayPrice, tomorrowPrice) {
+  // A percentage of a price around zero says nothing.
+  if (Math.abs(todayPrice) < 0.01) return null;
+  const percent = Math.round(((tomorrowPrice - todayPrice) / Math.abs(todayPrice)) * 100);
+  if (percent === 0) return { direction: "same", short: "±0%", long: "Same as today" };
+  const direction = percent < 0 ? "down" : "up";
+  const short = `${percent < 0 ? "▼" : "▲"} ${Math.abs(percent)}%`;
+  const long = `${short} ${direction === "down" ? "cheaper" : "more expensive"} than today`;
+  return { direction, short, long, percent: Math.abs(percent) };
+}
+
+// subject names what was compared, for the tooltip.
+function renderDiff(element, baseClass, diff, text, subject) {
+  element.hidden = !diff;
+  if (!diff) return;
+  element.className = `${baseClass} diff-${diff.direction}`;
+  element.textContent = diff[text];
+  const words = { down: "cheaper than", up: "more expensive than", same: "about the same as" };
+  element.title = `Tomorrow's ${subject} is ${words[diff.direction]} today's`;
+}
+
 // rows: [{ index, hour, price, color }], with index on the timeline that starts today.
 function renderPriceList(listId, rows, currentIndex, cheapestWindow, ranges, tomorrowStart) {
   const list = document.getElementById(listId);
@@ -293,6 +315,9 @@ async function main() {
   const tomorrowCheapBadge = document.getElementById("tomorrow-cheap-badge");
   const resultEl = document.getElementById("cheapest-result");
   const tomorrowNote = document.getElementById("tomorrow-note");
+  const compareEl = document.getElementById("window-compare");
+  const tomorrowTabDiff = document.getElementById("tomorrow-tab-diff");
+  const tomorrowAvgDiff = document.getElementById("tomorrow-avg-diff");
 
   const MIN_WINDOW = 1;
   const MAX_WINDOW = 24;
@@ -308,6 +333,7 @@ async function main() {
 
   const fromSelect = document.getElementById("interval-from");
   const toSelect = document.getElementById("interval-to");
+  const resetBtn = document.getElementById("interval-reset");
   for (let h = 0; h < 24; h++) {
     fromSelect.add(new Option(`${pad(h)}:00`, h));
     toSelect.add(new Option(`${pad(h + 1)}:00`, h + 1));
@@ -333,6 +359,33 @@ async function main() {
 
   function isFullDay() {
     return intervalFrom === 0 && intervalTo === 24;
+  }
+
+  // Says in words what the tab's percentage means, on the Today tab only.
+  function updateComparison(todayWindow, tomorrowWindow) {
+    const diff = todayWindow && tomorrowWindow ? comparePrices(todayWindow.avg, tomorrowWindow.avg) : null;
+    compareEl.hidden = activeTab !== "today" || !diff || diff.direction === "same";
+    if (compareEl.hidden) return;
+    const change = document.createElement("strong");
+    change.className = `diff-${diff.direction}`;
+    change.textContent = `${diff.percent}% ${diff.direction === "down" ? "cheaper" : "more expensive"}`;
+    compareEl.replaceChildren("Tomorrow: ", change);
+  }
+
+  // The tab compares the two cheapest windows, so it follows the interval and hours.
+  function updateTabDiff(todayWindow, tomorrowWindow) {
+    const diff = todayWindow && tomorrowWindow ? comparePrices(todayWindow.avg, tomorrowWindow.avg) : null;
+    renderDiff(tomorrowTabDiff, "tab-diff", diff, "short", `cheapest ${windowSize}h`);
+  }
+
+  // A dot on the day whose cheapest window is lower. A day where no window fits loses.
+  function updateCheapBadges(todayWindow, tomorrowWindow) {
+    const comparable = todayComplete && tomorrowComplete;
+    const todayAvg = todayWindow?.avg ?? Infinity;
+    const tomorrowAvg = tomorrowWindow?.avg ?? Infinity;
+    // The tolerance keeps rounding noise from separating equal averages.
+    todayCheapBadge.hidden = !(comparable && todayAvg < tomorrowAvg - 1e-9);
+    tomorrowCheapBadge.hidden = !(comparable && tomorrowAvg < todayAvg - 1e-9);
   }
 
   function updateResult(windowResult, complete) {
@@ -387,15 +440,19 @@ async function main() {
     windowValueEl.textContent = windowSize;
     updateStepperButtons();
     updateTabs();
+    resetBtn.hidden = isFullDay();
 
     const overnight = intervalTo <= intervalFrom;
     const tomorrowRows = tomorrowComplete ? toRows(tomorrow, today.length) : [];
     // Timeline: today followed by tomorrow. Unpublished hours are never searched.
     const prices = today.concat(tomorrowComplete ? tomorrow : []).map((slot) => slot.price);
 
+    let todayWindow = null;
+    let tomorrowWindow = null;
+
     if (todayComplete) {
       const ranges = intervalRanges(intervalFrom, intervalTo, today, tomorrow, true);
-      const todayWindow = findCheapestWindow(prices, windowSize, ranges, currentIndex);
+      todayWindow = findCheapestWindow(prices, windowSize, ranges, currentIndex);
       let rows = toRows(today, 0);
       if (overnight) {
         // Keep one day of rows, swapping past hours for tomorrow's so the window stays visible.
@@ -414,13 +471,20 @@ async function main() {
 
     if (tomorrowComplete) {
       const ranges = intervalRanges(intervalFrom, intervalTo, today, tomorrow, false);
-      const tomorrowWindow = findCheapestWindow(prices, windowSize, ranges);
+      tomorrowWindow = findCheapestWindow(prices, windowSize, ranges);
       renderStats("tomorrow", tomorrow);
+      // This line sits under the day's average, so it compares whole days.
+      const dayAvg = (day) => computeStats(day.map((slot) => slot.price)).avg;
+      const dayDiff = todayComplete ? comparePrices(dayAvg(today), dayAvg(tomorrow)) : null;
+      renderDiff(tomorrowAvgDiff, "stat-diff", dayDiff, "long", "average");
       renderPriceList("tomorrow-list", tomorrowRows, null, tomorrowWindow, isFullDay() ? null : ranges, today.length);
       if (activeTab === "tomorrow") updateResult(tomorrowWindow, true);
     }
 
     if (activeTab === "today" && !todayComplete) updateResult(null, false);
+    updateComparison(todayWindow, tomorrowWindow);
+    updateTabDiff(todayWindow, tomorrowWindow);
+    updateCheapBadges(todayWindow, tomorrowWindow);
   }
 
   async function loadData() {
@@ -459,15 +523,6 @@ async function main() {
     tomorrowNote.hidden = tomorrowComplete;
     // Day-ahead prices are normally published in the early afternoon.
     tomorrowNote.textContent = localHour(now) < 13 ? "from ~13:00" : "not out yet";
-
-    todayCheapBadge.hidden = true;
-    tomorrowCheapBadge.hidden = true;
-    if (todayComplete && tomorrowComplete) {
-      const todayFutureMin = Math.min(...today.slice(currentIndex).map((slot) => slot.price));
-      const tomorrowMin = Math.min(...tomorrow.map((slot) => slot.price));
-      todayCheapBadge.hidden = !(todayFutureMin < tomorrowMin);
-      tomorrowCheapBadge.hidden = !(tomorrowMin < todayFutureMin);
-    }
   }
 
   async function refresh() {
@@ -500,6 +555,14 @@ async function main() {
 
   toSelect.addEventListener("change", () => {
     intervalTo = Number(toSelect.value);
+    render();
+  });
+
+  resetBtn.addEventListener("click", () => {
+    intervalFrom = 0;
+    intervalTo = 24;
+    fromSelect.value = intervalFrom;
+    toSelect.value = intervalTo;
     render();
   });
 

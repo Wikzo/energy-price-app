@@ -14,7 +14,7 @@
 
 <nav class="tab-bar" role="tablist">
   <button type="button" class="tab-btn" id="tab-today" role="tab" aria-selected="true">Today<span class="cheap-badge" id="today-cheap-badge" hidden></span></button>
-  <button type="button" class="tab-btn" id="tab-tomorrow" role="tab" aria-selected="false">Tomorrow<span class="tab-note" id="tomorrow-note" hidden></span><span class="cheap-badge" id="tomorrow-cheap-badge" hidden></span></button>
+  <button type="button" class="tab-btn" id="tab-tomorrow" role="tab" aria-selected="false">Tomorrow<span class="tab-note" id="tomorrow-note" hidden></span><span class="tab-diff" id="tomorrow-tab-diff" hidden></span><span class="cheap-badge" id="tomorrow-cheap-badge" hidden></span></button>
 </nav>
 
 <main>
@@ -50,6 +50,7 @@
         <span class="stat-label">Average</span>
         <span class="stat-value" id="tomorrow-avg-value">–</span>
         <span class="stat-sub"><span id="tomorrow-avg-level">–</span></span>
+        <span class="stat-diff" id="tomorrow-avg-diff" hidden></span>
       </div>
       <div class="stat">
         <span class="stat-label">Most expensive</span>
@@ -64,12 +65,16 @@
 </main>
 
 <footer class="bottom-bar">
-  <p class="cheapest-result" id="cheapest-result"></p>
+  <div class="result-box">
+    <p class="cheapest-result" id="cheapest-result"></p>
+    <p class="window-compare" id="window-compare" hidden></p>
+  </div>
   <div class="cheapest-window-control">
     <div class="interval-control">
       <select id="interval-from" class="interval-select" autocomplete="off" aria-label="Search from"></select>
       <span class="control-label">–</span>
       <select id="interval-to" class="interval-select" autocomplete="off" aria-label="Search until"></select>
+      <button type="button" id="interval-reset" class="interval-reset" aria-label="Reset search times" title="Reset search times" hidden>↺</button>
     </div>
     <button type="button" id="window-decrement" class="stepper-btn" aria-label="Decrease hours">−</button>
     <span class="window-value"><span id="window-value">1</span>h</span>
