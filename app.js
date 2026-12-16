@@ -233,22 +233,9 @@ function renderStats(prefix, day) {
 function comparePrices(todayPrice, tomorrowPrice) {
   // A percentage of a price around zero says nothing.
   if (Math.abs(todayPrice) < 0.01) return null;
-  const percent = Math.round(((tomorrowPrice - todayPrice) / Math.abs(todayPrice)) * 100);
-  if (percent === 0) return { direction: "same", short: "±0%", long: "Same as today" };
-  const direction = percent < 0 ? "down" : "up";
-  const short = `${percent < 0 ? "▼" : "▲"} ${Math.abs(percent)}%`;
-  const long = `${short} ${direction === "down" ? "cheaper" : "more expensive"} than today`;
-  return { direction, short, long, percent: Math.abs(percent) };
-}
-
-// subject names what was compared, for the tooltip.
-function renderDiff(element, baseClass, diff, text, subject) {
-  element.hidden = !diff;
-  if (!diff) return;
-  element.className = `${baseClass} diff-${diff.direction}`;
-  element.textContent = diff[text];
-  const words = { down: "cheaper than", up: "more expensive than", same: "about the same as" };
-  element.title = `Tomorrow's ${subject} is ${words[diff.direction]} today's`;
+  const change = Math.round(((tomorrowPrice - todayPrice) / Math.abs(todayPrice)) * 100);
+  const direction = change < 0 ? "down" : change > 0 ? "up" : "same";
+  return { direction, percent: Math.abs(change) };
 }
 
 // rows: [{ index, hour, price, color }], with index on the timeline that starts today.
@@ -317,7 +304,6 @@ async function main() {
   const tomorrowNote = document.getElementById("tomorrow-note");
   const compareEl = document.getElementById("window-compare");
   const tomorrowTabDiff = document.getElementById("tomorrow-tab-diff");
-  const tomorrowAvgDiff = document.getElementById("tomorrow-avg-diff");
 
   const MIN_WINDOW = 1;
   const MAX_WINDOW = 24;
@@ -375,7 +361,13 @@ async function main() {
   // The tab compares the two cheapest windows, so it follows the interval and hours.
   function updateTabDiff(todayWindow, tomorrowWindow) {
     const diff = todayWindow && tomorrowWindow ? comparePrices(todayWindow.avg, tomorrowWindow.avg) : null;
-    renderDiff(tomorrowTabDiff, "tab-diff", diff, "short", `cheapest ${windowSize}h`);
+    tomorrowTabDiff.hidden = !diff;
+    if (!diff) return;
+    const arrows = { down: "▼ ", up: "▲ ", same: "±" };
+    const words = { down: "cheaper than", up: "more expensive than", same: "about the same as" };
+    tomorrowTabDiff.className = `tab-diff diff-${diff.direction}`;
+    tomorrowTabDiff.textContent = `${arrows[diff.direction]}${diff.percent}%`;
+    tomorrowTabDiff.title = `Tomorrow's cheapest ${windowSize}h is ${words[diff.direction]} today's`;
   }
 
   // A dot on the day whose cheapest window is lower. A day where no window fits loses.
@@ -473,10 +465,6 @@ async function main() {
       const ranges = intervalRanges(intervalFrom, intervalTo, today, tomorrow, false);
       tomorrowWindow = findCheapestWindow(prices, windowSize, ranges);
       renderStats("tomorrow", tomorrow);
-      // This line sits under the day's average, so it compares whole days.
-      const dayAvg = (day) => computeStats(day.map((slot) => slot.price)).avg;
-      const dayDiff = todayComplete ? comparePrices(dayAvg(today), dayAvg(tomorrow)) : null;
-      renderDiff(tomorrowAvgDiff, "stat-diff", dayDiff, "long", "average");
       renderPriceList("tomorrow-list", tomorrowRows, null, tomorrowWindow, isFullDay() ? null : ranges, today.length);
       if (activeTab === "tomorrow") updateResult(tomorrowWindow, true);
     }
