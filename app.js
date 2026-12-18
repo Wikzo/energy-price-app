@@ -312,6 +312,8 @@ async function main() {
   // Hours of the day to search within; reset on reload.
   let intervalFrom = 0;
   let intervalTo = 24;
+  const WORK_FROM = 7;
+  const WORK_TO = 19;
 
   const windowValueEl = document.getElementById("window-value");
   const decrementBtn = document.getElementById("window-decrement");
@@ -432,7 +434,11 @@ async function main() {
     windowValueEl.textContent = windowSize;
     updateStepperButtons();
     updateTabs();
-    resetBtn.hidden = isFullDay();
+    const full = isFullDay();
+    resetBtn.classList.toggle("is-reset", !full);
+    const label = full ? "Search working hours (07:00–19:00)" : "Reset search times";
+    resetBtn.title = label;
+    resetBtn.setAttribute("aria-label", label);
 
     const overnight = intervalTo <= intervalFrom;
     const tomorrowRows = tomorrowComplete ? toRows(tomorrow, today.length) : [];
@@ -547,8 +553,9 @@ async function main() {
   });
 
   resetBtn.addEventListener("click", () => {
-    intervalFrom = 0;
-    intervalTo = 24;
+    const full = isFullDay();
+    intervalFrom = full ? WORK_FROM : 0;
+    intervalTo = full ? WORK_TO : 24;
     fromSelect.value = intervalFrom;
     toSelect.value = intervalTo;
     render();

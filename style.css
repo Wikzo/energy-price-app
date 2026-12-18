@@ -457,8 +457,19 @@ main {
   cursor: pointer;
 }
 
-.interval-reset[hidden] {
+.interval-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.interval-reset .icon-reset,
+.interval-reset.is-reset .icon-sun {
   display: none;
+}
+
+.interval-reset.is-reset .icon-reset {
+  display: inline;
 }
 
 @media (max-width: 360px) {
